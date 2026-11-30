@@ -42,6 +42,7 @@ const authStatusEl = document.getElementById("authStatus");
 const authLoadingEl = document.getElementById("authLoading");
 const authActionsEl = document.getElementById("authActions");
 const googleLoginBtnEl = document.getElementById("googleLoginBtn");
+const localModeBtnEl = document.getElementById("localModeBtn");
 const accountBtnEl = document.getElementById("accountBtn");
 const accountModalEl = document.getElementById("accountModal");
 const accountInfoEl = document.getElementById("accountInfo");
@@ -137,6 +138,8 @@ function init() {
   registerPwaServiceWorker();
   initTheme();
   warnIfStorageIsBlocked();
+  restoreCachedSession();
+  bindConnectivityEvents();
   initFirebase();
   window.setTimeout(ensureAuthResolved, 7000);
 }
@@ -153,7 +156,7 @@ function storageBlockedHint() {
 }
 
 function loginHint() {
-  return "Inicia sessao para continuares a usar o BrioNote e guardares as tuas notas.";
+  return "Inicia sessao para sincronizar as tuas notas entre dispositivos.";
 }
 
 function canUseLocalStorage() {
@@ -167,22 +170,97 @@ function canUseLocalStorage() {
   }
 }
 
-function showAuthActions() {
+function showAuthActions({ allowLocal = false } = {}) {
   if (authLoadingEl) authLoadingEl.classList.add("hidden");
   if (authActionsEl) authActionsEl.classList.remove("hidden");
+  if (localModeBtnEl) localModeBtnEl.classList.toggle("hidden", !allowLocal);
 }
 
-function resolveAuthGate() {
+function hasCachedSession() {
+  const cached = readCachedUser();
+  return Boolean(cached && cached.uid);
+}
+
+function restoreCachedSession() {
+  if (!hasCachedSession()) return;
+
+  notes = loadLocalBackup();
+  if (notes.length === 0) {
+    const created = makeNote();
+    notes = [created];
+    selectedId = created.id;
+  } else if (!selectedId || !notes.some((n) => n.id === selectedId)) {
+    selectedId = notes[0].id;
+  }
+
+  sortNotes();
+  authLockScreenEl.classList.add("hidden");
+  document.body.classList.remove("app-locked");
+  render();
+
+  if (!navigator.onLine) {
+    statusTextEl.textContent = "Modo offline: a mostrar notas guardadas neste dispositivo.";
+  }
+}
+
+function bindConnectivityEvents() {
+  window.addEventListener("online", () => {
+    if (currentUser && firestore) {
+      startNotesSubscription();
+      statusTextEl.textContent = "Ligacao restabelecida. A sincronizar...";
+      return;
+    }
+
+    if (hasCachedSession() && !firebaseAuth) {
+      initFirebase();
+    }
+  });
+
+  window.addEventListener("offline", () => {
+    if (hasCachedSession()) {
+      statusTextEl.textContent = "Sem internet. A trabalhar offline com as notas locais.";
+    }
+  });
+}
+
+function openLocalWorkspace() {
+  cacheUser({ uid: "local-device", displayName: "Modo local", email: "", photoURL: "" });
+  notes = loadLocalBackup();
+  if (notes.length === 0) {
+    const created = makeNote();
+    notes = [created];
+    selectedId = created.id;
+  } else if (!selectedId || !notes.some((n) => n.id === selectedId)) {
+    selectedId = notes[0].id;
+  }
+
+  sortNotes();
+  authResolved = true;
+  authLockScreenEl.classList.add("hidden");
+  document.body.classList.remove("app-locked");
+  render();
+  statusTextEl.textContent = "Modo local neste dispositivo.";
+}
+
+function resolveAuthGate(options) {
   if (authResolved) return;
   authResolved = true;
-  showAuthActions();
+  showAuthActions(options);
 }
 
 function ensureAuthResolved() {
   if (authResolved) return;
-  resolveAuthGate();
-  authLockHintEl.textContent =
-    "Nao foi possivel verificar a sessao. Desativa o bloqueador de conteudos para gstatic.com e tenta novamente.";
+
+  if (hasCachedSession()) {
+    resolveAuthGate();
+    if (!navigator.onLine) {
+      statusTextEl.textContent = "Modo offline: a mostrar notas guardadas neste dispositivo.";
+    }
+    return;
+  }
+
+  resolveAuthGate({ allowLocal: true });
+  authLockHintEl.textContent = "Nao foi possivel verificar a sessao. Podes usar o modo local neste dispositivo.";
 }
 
 async function initFirebase() {
@@ -201,18 +279,18 @@ async function initFirebase() {
       }
     }
 
-    if (looksLikeAdminKey) {
-      setAuthStatus(
-        "VITE_FIREBASE nao e o firebaseConfig do Web App. Parece a chave de service account (Admin SDK)."
-      );
-      authLockHintEl.textContent =
-        "Coloca na VITE_FIREBASE o objeto firebaseConfig (apiKey, authDomain, projectId, appId...) do teu app web no Firebase Console, nao o JSON de service account.";
-    } else {
-      setAuthStatus("Configuracao Firebase em falta. Define a variavel VITE_FIREBASE com o firebaseConfig do Web App.");
-      authLockHintEl.textContent =
-        "Configuracao Firebase em falta. Verifica a variavel de ambiente VITE_FIREBASE (JSON do firebaseConfig).";
+    if (hasCachedSession()) {
+      if (!navigator.onLine) {
+        statusTextEl.textContent = "Modo offline: Firebase indisponivel, a usar notas locais.";
+      }
+      return;
     }
-    resolveAuthGate();
+
+    setAuthStatus("");
+    authLockHintEl.textContent = "Sincronizacao Google indisponivel. Podes usar as notas neste dispositivo.";
+    if (googleLoginBtnEl) googleLoginBtnEl.classList.add("hidden");
+    if (localModeBtnEl) localModeBtnEl.classList.add("is-primary");
+    resolveAuthGate({ allowLocal: true });
     return;
   }
 
@@ -240,12 +318,20 @@ async function initFirebase() {
     }
 
     if (!navigator.onLine) {
-      authLockHintEl.textContent = "Sem ligacao a internet. Inicia sessao para continuar.";
+      authLockHintEl.textContent = hasCachedSession()
+        ? "Sem ligacao a internet. A usar notas locais."
+        : "Sem ligacao a internet. Inicia sessao para continuar.";
     }
   } catch {
-    setAuthStatus("Erro ao inicializar o Firebase.");
-    authLockHintEl.textContent = "Erro ao inicializar o Firebase. Tenta novamente.";
-    resolveAuthGate();
+    if (hasCachedSession()) {
+      statusTextEl.textContent = "Nao foi possivel ligar ao Firebase. A usar notas locais.";
+      return;
+    }
+    setAuthStatus("");
+    authLockHintEl.textContent = "Nao foi possivel ligar a sincronizacao. Podes usar o modo local.";
+    if (googleLoginBtnEl) googleLoginBtnEl.classList.add("hidden");
+    if (localModeBtnEl) localModeBtnEl.classList.add("is-primary");
+    resolveAuthGate({ allowLocal: true });
   }
 }
 
@@ -291,6 +377,22 @@ async function handleAuthStateChange(user) {
     return;
   }
 
+  if (hasCachedSession() && !navigator.onLine) {
+    currentUser = null;
+    stopNotesSubscription();
+    if (notes.length === 0) {
+      notes = loadLocalBackup();
+    }
+    if (!selectedId || !notes.some((n) => n.id === selectedId)) {
+      selectedId = notes[0]?.id ?? null;
+    }
+    authLockScreenEl.classList.add("hidden");
+    document.body.classList.remove("app-locked");
+    statusTextEl.textContent = "Sem internet. A usar notas locais da ultima sessao.";
+    render();
+    return;
+  }
+
   currentUser = null;
   cacheUser(null);
   stopNotesSubscription();
@@ -306,6 +408,9 @@ async function handleAuthStateChange(user) {
 }
 
 function startNotesSubscription() {
+  if (!firestore || !currentUser) return;
+  stopNotesSubscription();
+
   const ref = firestore
     .collection("notes")
     .where("ownerId", "==", currentUser.uid);
@@ -350,6 +455,10 @@ function startNotesSubscription() {
         setAuthStatus("Sem permissao para ler notas. Verifica as regras do Firestore.");
         return;
       }
+      if (!navigator.onLine || hasCachedSession()) {
+        statusTextEl.textContent = "Sem sincronizacao online. A mostrar notas locais.";
+        return;
+      }
       setAuthStatus("Falha ao sincronizar notas. Verifica a ligacao e as regras do Firestore.");
     }
   );
@@ -388,6 +497,10 @@ function normalizeNote(id, data) {
 function bindEvents() {
   googleLoginBtnEl.addEventListener("click", () => {
     handleGoogleLogin();
+  });
+
+  localModeBtnEl?.addEventListener("click", () => {
+    openLocalWorkspace();
   });
 
   accountBtnEl.addEventListener("click", () => {
@@ -598,7 +711,16 @@ function bindEvents() {
 }
 
 async function handleGoogleLogin() {
-  if (!firebaseAuth) return;
+  if (!firebaseAuth) {
+    setAuthStatus("");
+    authLockHintEl.textContent = "Sincronizacao Google indisponivel. Usa o modo local neste dispositivo.";
+    if (googleLoginBtnEl) googleLoginBtnEl.classList.add("hidden");
+    if (localModeBtnEl) {
+      localModeBtnEl.classList.remove("hidden");
+      localModeBtnEl.classList.add("is-primary");
+    }
+    return;
+  }
 
   try {
     setAuthStatus("A iniciar sessao...");
@@ -686,11 +808,21 @@ function readCachedUser() {
 
 function openAccountModal() {
   const cached = readCachedUser();
-  if (!currentUser && !cached) return;
+  if (!currentUser && !cached) {
+    accountInfoEl.innerHTML = `
+      <div class="account-text">
+        <p class="account-name">Modo local</p>
+        <p class="account-email">Notas guardadas neste dispositivo.</p>
+      </div>
+    `;
+    accountModalEl.classList.remove("hidden");
+    accountModalEl.setAttribute("aria-hidden", "false");
+    return;
+  }
 
   const name =
     currentUser?.displayName || currentUser?.email || cached?.name || cached?.email || "Utilizador";
-  const email = currentUser?.email || cached?.email || "";
+  const email = currentUser?.email || cached?.email || "Notas neste dispositivo";
   const photo =
     currentUser?.photoURL ||
     cached?.photo ||

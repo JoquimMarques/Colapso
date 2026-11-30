@@ -679,11 +679,11 @@ textarea {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 4px;
   max-width: 320px;
   margin: 0 auto;
-  padding: 8px 12px;
-  border: 1px solid var(--line);
+  padding: 6px 10px;
+  border: 1px solid rgba(34, 179, 102, 0.45);
   border-radius: 999px;
   background: color-mix(in srgb, var(--bg-elev) 88%, transparent);
   backdrop-filter: blur(16px);
@@ -694,6 +694,7 @@ textarea {
 #addNav.app-nav {
   max-width: 320px;
   justify-content: space-between;
+  gap: 4px;
 }
 
 .app-nav.hidden {
@@ -1648,7 +1649,7 @@ body.light-theme textarea {
 
 body.light-theme .app-nav {
   background: rgba(255, 255, 255, 0.9);
-  border-color: var(--line);
+  border-color: rgba(34, 179, 102, 0.4);
   box-shadow: 0 10px 24px rgba(20, 24, 22, 0.08);
 }
 

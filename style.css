@@ -678,11 +678,12 @@ textarea {
 .app-nav {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 4px;
-  max-width: 320px;
+  justify-content: center;
+  gap: 2px;
+  width: fit-content;
+  max-width: calc(100vw - 24px);
   margin: 0 auto;
-  padding: 6px 10px;
+  padding: 6px 8px;
   border: 1px solid rgba(34, 179, 102, 0.45);
   border-radius: 999px;
   background: color-mix(in srgb, var(--bg-elev) 88%, transparent);
@@ -692,9 +693,7 @@ textarea {
 }
 
 #addNav.app-nav {
-  max-width: 320px;
-  justify-content: space-between;
-  gap: 4px;
+  gap: 2px;
 }
 
 .app-nav.hidden {
